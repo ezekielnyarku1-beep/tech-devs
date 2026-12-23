@@ -183,3 +183,43 @@ dialog::backdrop { background: rgb(59 23 64 / 0.6); }
   .account { display: flex; align-items: center; margin: 0; }
   .conversation { padding: 0.75rem; }
 }
+
+fieldset { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0; padding: 0; border: 0; }
+legend { padding: 0; font-weight: 600; }
+fieldset label { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
+input[type='radio'] { width: 1.25rem; height: 1.25rem; accent-color: var(--plum); }
+
+.live { display: grid; gap: 0.5rem; }
+.live button { height: auto; min-height: 2.75rem; padding: 0.5rem 0.75rem; overflow-wrap: anywhere; }
+.live strong { padding: 0.125rem 0.375rem; background: var(--tomato); border-radius: 0.25rem; }
+
+.with-stage { grid-template-columns: 4.75rem 15rem minmax(0, 1.8fr) minmax(16rem, 1fr); }
+.stage { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; min-height: 0; padding: 1rem; overflow: auto; }
+.picture {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 12rem;
+  overflow: hidden;
+  color: #fff;
+  background: var(--plum);
+  border-radius: 1rem;
+}
+.picture video { position: absolute; width: 100%; height: 100%; object-fit: contain; }
+.picture .inset { right: 0.75rem; bottom: 0.75rem; width: 25%; height: auto; border-radius: 0.5rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.controls button { height: 2.75rem; padding: 0 1rem; }
+.controls [aria-pressed='true'] { background: var(--marigold); }
+
+@media (max-width: 64rem) {
+  .with-stage { grid-template-columns: 4.75rem 13rem minmax(0, 1fr); grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
+  .with-stage .rail, .with-stage .sidebar { grid-row: 1 / -1; }
+}
+@media (max-width: 48rem) {
+  .with-stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1.2fr) minmax(0, 1fr); }
+  .with-stage .rail, .with-stage .sidebar { grid-row: auto; }
+  .with-stage .sidebar { max-height: 20dvh; }
+  .stage { padding: 0.75rem; }
+  .picture { min-height: 7rem; }
+}

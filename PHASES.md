@@ -21,7 +21,7 @@ To start one, open Claude Code in this folder and paste:
 ## Phase 1: Chat
 
 - [x] Code: servers, invite links, text channels, live messages, message history
-- [ ] Owner: run `supabase/migrations/20261223000000_chat.sql` in the Supabase SQL editor
+- [x] Owner: run `supabase/migrations/20261223000000_chat.sql` in the Supabase SQL editor (done 2026-12-23)
 - [ ] Check on the real project with two accounts: create, invite, join, chat
 
 Live messages use server-sent events held in the API process (`server/chat.js`), so run one always-on API instance. Serverless hosting or several instances would need a shared broadcast first.
@@ -30,13 +30,15 @@ Live messages use server-sent events held in the API process (`server/chat.js`),
 
 Goal: a member hosts a live video in a server, and other members watch it in the browser.
 
-- [ ] Add LiveKit (`livekit-client`, `@livekit/components-react`, `livekit-server-sdk`)
+- [x] Add LiveKit (`livekit-client`, `@livekit/components-react`, `livekit-server-sdk`)
 - [ ] The owner creates a LiveKit project; keys go in `.env.local` as `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
-- [ ] Migration: a `streams` table with server, host, title, start time and end time
-- [ ] "Go live" asks for a title, then shares the camera or screen with the microphone
-- [ ] The API issues short-lived LiveKit tokens: only the host can publish, and only server members can watch
-- [ ] Viewer page: video with chat beside it, reusing `Conversation.jsx`
-- [ ] The stream ends when the host stops, closes the tab or loses connection (use verified LiveKit webhooks)
+- [x] Migration: a `streams` table with server, host, title, start time and end time
+- [x] Owner: run `supabase/migrations/20261224000000_streams.sql` in the Supabase SQL editor, after the chat one (done 2026-12-23)
+- [x] "Go live" asks for a title, then shares the camera or screen with the microphone
+- [x] The API issues short-lived LiveKit tokens: only the host can publish, and only server members can watch
+- [x] Video with chat beside it, reusing `Conversation.jsx`
+- [x] The stream ends when the host stops, closes the tab or loses connection. The API asks LiveKit whether the host is publishing, so no webhook is needed and this works on localhost
+- [ ] Check on the real projects with two accounts
 
 Done when: one account goes live, a second member sees and hears it, a non-member is refused, and closing the host's tab ends the stream.
 Not in this phase: OBS streaming, recordings, public streams.

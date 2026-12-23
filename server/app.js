@@ -1,6 +1,8 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createChatRouter } from './chat.js';
+import { requireUser } from './http.js';
+import { createStreamsRouter } from './streams.js';
 import { createClient } from './supabase.js';
 
 function readCredentials(body) {
@@ -52,7 +54,7 @@ function sendAuthError(res, error) {
   return res.status(502).json({ error: 'The sign-in service hit a problem. Try again.' });
 }
 
-export function createApp({ supabaseUrl, supabaseKey, production = false }) {
+export function createApp({ supabaseUrl, supabaseKey, video, production = false }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '10kb' }));
@@ -119,7 +121,9 @@ export function createApp({ supabaseUrl, supabaseKey, production = false }) {
     res.json({ user: data.user ? publicUser(data.user) : null });
   });
 
-  app.use('/api', createChatRouter(clientFor));
+  app.use(['/api/servers', '/api/channels', '/api/streams'], requireUser(clientFor));
+  app.use('/api', createChatRouter());
+  app.use('/api', createStreamsRouter(video));
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 

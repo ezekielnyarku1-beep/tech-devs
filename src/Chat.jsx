@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import Conversation from './Conversation.jsx';
+import GoLiveForm from './GoLiveForm.jsx';
+import LiveList from './LiveList.jsx';
 import NameForm from './NameForm.jsx';
 import Table from './Table.jsx';
+
+// The video library is large, so it loads only when someone hosts or watches.
+const Stage = lazy(() => import('./Stage.jsx'));
 
 export default function Chat({ user, hash, invite, onInviteDone, error, onSignOut }) {
   const [servers, setServers] = useState(undefined);
   const [failure, setFailure] = useState('');
-  const [creating, setCreating] = useState(null); // 'server' or 'channel'
+  const [creating, setCreating] = useState(null); // 'server', 'channel' or 'stream'
+  const [stage, setStage] = useState(null); // { stream, access, source? } while hosting or watching
   const [copied, setCopied] = useState('');
   const dialog = useRef(null);
 
@@ -86,8 +92,10 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
     }
   }
 
+  const hosting = stage?.stream.isHost;
+
   return (
-    <div className="chat">
+    <div className={stage ? 'chat with-stage' : 'chat'}>
       <nav className="rail" aria-label="Servers">
         {servers.map(({ id, name, channels }) => (
           <a key={id} href={`#channel/${channels[0].id}`} title={name} aria-label={name} aria-current={id === server.id || undefined}>
@@ -99,6 +107,9 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
       <div className="sidebar">
         <h2>{server.name}</h2>
         <button onClick={copyInvite}>{copied === server.id ? 'Link copied' : 'Copy invite link'}</button>
+        {!hosting && (
+          <LiveList key={server.id} server={server} activeId={stage?.stream.id} onWatch={setStage} onGoLive={() => setCreating('stream')} />
+        )}
         <nav aria-label="Channels">
           {server.channels.map(({ id, name }) => (
             <a key={id} href={`#channel/${id}`} aria-current={id === channel.id ? 'page' : undefined}>#{name}</a>
@@ -111,16 +122,32 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
           {signOut}
         </div>
       </div>
+      {stage && (
+        <Suspense fallback={<p className="stage" role="status">Loading video…</p>}>
+          <Stage key={stage.stream.id} {...stage} onClose={() => setStage(null)} />
+        </Suspense>
+      )}
       <Conversation key={channel.id} channel={channel} />
       {creating && (
-        <dialog ref={dialog} onClose={() => setCreating(null)} aria-label={`Create a ${creating}`}>
-          <NameForm
-            {...(creating === 'server'
-              ? { title: 'New server', label: 'Server name', action: 'Create server', path: '/servers', maxLength: 60 }
-              : { title: 'New channel', label: 'Channel name', action: 'Create channel', path: `/servers/${server.id}/channels`, maxLength: 40 })}
-            onDone={open}
-            onCancel={() => setCreating(null)}
-          />
+        <dialog ref={dialog} onClose={() => setCreating(null)} aria-label={creating === 'stream' ? 'Go live' : `Create a ${creating}`}>
+          {creating === 'stream' ? (
+            <GoLiveForm
+              server={server}
+              onLive={(live) => {
+                setStage(live);
+                setCreating(null);
+              }}
+              onCancel={() => setCreating(null)}
+            />
+          ) : (
+            <NameForm
+              {...(creating === 'server'
+                ? { title: 'New server', label: 'Server name', action: 'Create server', path: '/servers', maxLength: 60 }
+                : { title: 'New channel', label: 'Channel name', action: 'Create channel', path: `/servers/${server.id}/channels`, maxLength: 40 })}
+              onDone={open}
+              onCancel={() => setCreating(null)}
+            />
+          )}
         </dialog>
       )}
     </div>

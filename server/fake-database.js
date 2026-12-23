@@ -1,11 +1,11 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import express from 'express';
 
-const migration = new URL('../supabase/migrations/20261223000000_chat.sql', import.meta.url);
+const migrations = new URL('../supabase/migrations/', import.meta.url);
 
-// Real Postgres running the real migration, so row level security is tested for real.
-// Only the REST layer in front of it is a stand-in: it knows just the queries chat.js makes.
+// Real Postgres running the real migrations, so row level security is tested for real.
+// Only the REST layer in front of it is a stand-in: it knows just the queries chat.js and streams.js make.
 export async function createFakeDatabase() {
   const db = await PGlite.create();
   await db.exec(`
@@ -20,7 +20,9 @@ export async function createFakeDatabase() {
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;
   `);
-  await db.exec(await readFile(migration, 'utf8'));
+  for (const file of (await readdir(migrations)).sort()) {
+    await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+  }
 
   // Runs one statement the way Supabase does: as `authenticated`, or `anon` without a user.
   const as = (userId, sql, params) =>
@@ -67,6 +69,20 @@ export async function createFakeDatabase() {
     route('post', '/messages', async (run, { body }) =>
       (await run(`insert into messages (channel_id, body) values ($1, $2)
                   returning id, channel_id, body, created_at, ${author}`, [body.channel_id, body.body]))[0]);
+    const host = `(select json_build_object('name', p.name) from profiles p where p.id = host_id) as host`;
+    const single = (req, rows) => (req.get('accept')?.includes('pgrst.object') ? rows[0] : rows);
+    route('get', '/streams', async (run, req) =>
+      single(req, await run(`select id, title, host_id, started_at, ${host} from streams
+           where ended_at is null and ($1::uuid is null or server_id = $1) and ($2::uuid is null or id = $2)
+           order by started_at`,
+        [filter(req.query.server_id, 'eq'), filter(req.query.id, 'eq')])));
+    route('post', '/streams', async (run, { body }) =>
+      (await run(`insert into streams (server_id, title) values ($1, $2) returning id, title, ${host}`,
+        [body.server_id, body.title]))[0]);
+    route('patch', '/streams', (run, { query, body }) =>
+      run(`update streams set ended_at = $1
+           where ended_at is null and host_id = $2 and ($3::uuid is null or id = $3) returning id`,
+        [body.ended_at, filter(query.host_id, 'eq'), filter(query.id, 'eq')]));
     return router;
   }
 

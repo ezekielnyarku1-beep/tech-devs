@@ -1,5 +1,5 @@
 import express from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { limitWrites, sendDbError, text } from './http.js';
 
 const PAGE = 50;
 const MESSAGE = 'id, channel_id, body, created_at, author:profiles(name)';
@@ -11,48 +11,13 @@ const publicMessage = (row) => ({
   author: row.author?.name ?? 'Former member',
 });
 
-const text = (value) => (typeof value === 'string' ? value.trim() : '');
-
-function sendDbError(res, error) {
-  switch (error.code) {
-    case '42501': // Row level security refused the write.
-      return res.status(403).json({ error: 'You don’t have permission to do that.' });
-    case '22P02': // The id in the URL is not a UUID.
-      return res.status(404).json({ error: 'Not found.' });
-    case '23505':
-      return res.status(409).json({ fields: { name: 'That name is already taken here.' } });
-  }
-  console.error('Supabase database error:', error.code, error.message);
-  return res.status(502).json({ error: 'The chat service hit a problem. Try again.' });
-}
-
-export function createChatRouter(clientFor) {
+// Mount after requireUser.
+export function createChatRouter() {
   const router = express.Router();
+  const limit = limitWrites();
 
   // Open event streams by channel id. Held in this process, so run a single API instance.
   const streams = new Map();
-
-  async function requireUser(req, res, next) {
-    req.supabase = clientFor(req, res);
-    const { data, error } = await req.supabase.auth.getUser();
-    if (error?.name === 'AuthRetryableFetchError') {
-      return res.status(502).json({ error: 'The sign-in service hit a problem. Try again.' });
-    }
-    if (!data.user) return res.status(401).json({ error: 'Your session ended. Sign in again.' });
-    req.userId = data.user.id;
-    next();
-  }
-
-  const limitWrites = rateLimit({
-    windowMs: 60 * 1000,
-    limit: 60,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => req.userId,
-    message: { error: 'You’re going too fast. Wait a minute, then try again.' },
-  });
-
-  router.use(['/servers', '/channels'], requireUser);
 
   router.get('/servers', async (req, res) => {
     const { data, error } = await req.supabase
@@ -72,7 +37,7 @@ export function createChatRouter(clientFor) {
     });
   });
 
-  router.post('/servers', limitWrites, async (req, res) => {
+  router.post('/servers', limit, async (req, res) => {
     const name = text(req.body?.name);
     if (!name || name.length > 60) {
       return res.status(400).json({ fields: { name: 'Enter a name of 1 to 60 characters.' } });
@@ -82,14 +47,14 @@ export function createChatRouter(clientFor) {
     res.status(201).json({ channelId: data });
   });
 
-  router.post('/servers/join', limitWrites, async (req, res) => {
+  router.post('/servers/join', limit, async (req, res) => {
     const { data, error } = await req.supabase.rpc('join_server', { code: text(req.body?.code) });
     if (error) return sendDbError(res, error);
     if (!data) return res.status(404).json({ error: 'That invite link doesn’t work. Ask for a new one.' });
     res.json({ channelId: data });
   });
 
-  router.post('/servers/:id/channels', limitWrites, async (req, res) => {
+  router.post('/servers/:id/channels', limit, async (req, res) => {
     const name = text(req.body?.name).toLowerCase().replace(/\s+/g, '-');
     if (!name || name.length > 40) {
       return res.status(400).json({ fields: { name: 'Enter a name of 1 to 40 characters.' } });
@@ -119,7 +84,7 @@ export function createChatRouter(clientFor) {
     });
   });
 
-  router.post('/channels/:id/messages', limitWrites, async (req, res) => {
+  router.post('/channels/:id/messages', limit, async (req, res) => {
     const body = text(req.body?.body);
     if (!body || body.length > 2000) {
       return res.status(400).json({ error: 'Write a message of 1 to 2000 characters.' });
