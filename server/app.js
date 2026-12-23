@@ -1,7 +1,9 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createChatRouter } from './chat.js';
+import { createEvents } from './events.js';
 import { requireUser } from './http.js';
+import { createModerationRouter } from './moderation.js';
 import { createStreamsRouter } from './streams.js';
 import { createClient } from './supabase.js';
 
@@ -121,8 +123,10 @@ export function createApp({ supabaseUrl, supabaseKey, video, production = false 
     res.json({ user: data.user ? publicUser(data.user) : null });
   });
 
-  app.use(['/api/servers', '/api/channels', '/api/streams'], requireUser(clientFor));
-  app.use('/api', createChatRouter());
+  app.use(['/api/servers', '/api/channels', '/api/messages', '/api/streams'], requireUser(clientFor));
+  const events = createEvents();
+  app.use('/api', createChatRouter(events, video));
+  app.use('/api', createModerationRouter(events, video));
   app.use('/api', createStreamsRouter(video));
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));

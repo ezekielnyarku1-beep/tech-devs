@@ -223,3 +223,11 @@ input[type='radio'] { width: 1.25rem; height: 1.25rem; accent-color: var(--plum)
   .stage { padding: 0.75rem; }
   .picture { min-height: 7rem; }
 }
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.actions button { height: 2.75rem; padding: 0 0.875rem; }
+.history .actions { margin-top: 0.25rem; }
+.history .actions button { height: 2rem; padding: 0 0.625rem; font-size: 0.875rem; }
+.people { display: grid; gap: 1.25rem; }
+.people ul { display: grid; gap: 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.people li { display: grid; gap: 0.5rem; overflow-wrap: anywhere; }

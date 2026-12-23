@@ -47,12 +47,15 @@ Not in this phase: OBS streaming, recordings, public streams.
 
 Goal: make it safe before strangers can join.
 
-- [ ] Roles: owner, moderator, member
-- [ ] Authors delete their own messages; moderators delete any message in their server
-- [ ] Kick and ban. A ban blocks rejoining, closes the person's open event streams and removes them from live video
-- [ ] Moderators can end a stream
-- [ ] Reset an invite link; leave a server
-- [ ] Report a message or stream, with a list of reports for moderators
+- [x] Roles: owner, moderator, member
+- [x] Authors delete their own messages; moderators delete any message in their server
+- [x] Kick and ban. A ban blocks rejoining, closes the person's open event streams and removes them from live video
+- [x] Moderators can end a stream
+- [x] Code: reset an invite link (owner); leave a server (everyone except the owner)
+- [ ] Owner: run `supabase/migrations/20261225000000_leave_and_reset_invite.sql` in the Supabase SQL editor
+- [x] Report a message or stream, with a list of reports for moderators
+- [ ] Owner: then run `supabase/migrations/20261225100000_moderation.sql`. The Phase 3 code needs both files
+- [ ] Check on the real project with two accounts
 
 Done when: tests prove a banned member cannot read, send, watch or rejoin, and a member cannot use moderator actions.
 

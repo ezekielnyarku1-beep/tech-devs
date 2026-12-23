@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { limitWrites, sendDbError, text } from './http.js';
+import { viewerIdentity } from './video.js';
 
 // How long a new stream stays listed before the host's camera or screen is connected.
 const STARTING_MS = 60_000;
@@ -18,14 +18,14 @@ export function createStreamsRouter(video) {
   const requireVideo = (req, res, next) =>
     video ? next() : res.status(503).json({ error: 'Live video isn’t set up on this site yet.' });
 
-  // Marks the user's open streams as ended and disconnects their viewers. Returns { ended } or { error }.
+  // Ends the given stream, or else all of the user's own, and disconnects the viewers. Row level
+  // security limits a given stream to its host and the server's moderators. Returns { ended } or { error }.
   async function endStreams(req, id) {
     let query = req.supabase
       .from('streams')
       .update({ ended_at: new Date().toISOString() })
-      .eq('host_id', req.userId)
       .is('ended_at', null);
-    if (id) query = query.eq('id', id);
+    query = id ? query.eq('id', id) : query.eq('host_id', req.userId);
     const { data, error } = await query.select('id');
     if (error) return { error };
     // The stream is already unlisted. If LiveKit fails here, viewers still drop off when the host leaves.
@@ -39,7 +39,7 @@ export function createStreamsRouter(video) {
     if (!video) return res.json({ streams: [] });
     const { data, error } = await req.supabase
       .from('streams')
-      .select('id, title, host_id, started_at, host:profiles(name)')
+      .select('id, title, host_id, started_at, host:profiles!streams_host_id_fkey(name)')
       .eq('server_id', req.params.id)
       .is('ended_at', null)
       .order('started_at');
@@ -74,7 +74,7 @@ export function createStreamsRouter(video) {
     const { data, error } = await req.supabase
       .from('streams')
       .insert({ server_id: req.params.id, title })
-      .select('id, title, host:profiles(name)')
+      .select('id, title, host:profiles!streams_host_id_fkey(name)')
       .single();
     if (error?.code === '23505') return res.status(409).json({ error: 'You’re already going live. Try again.' });
     if (error) return sendDbError(res, error);
@@ -94,8 +94,8 @@ export function createStreamsRouter(video) {
       .maybeSingle();
     if (error) return sendDbError(res, error);
     if (!data) return res.status(404).json({ error: 'This stream has ended.' });
-    // Unique per tab: LiveKit disconnects an identity that joins twice. The user id comes first.
-    const identity = `${req.userId}:${randomUUID()}`;
+    // Unique per tab: LiveKit disconnects an identity that joins twice.
+    const identity = viewerIdentity(req.userId);
     res.json({ access: await video.access({ streamId: data.id, identity, hosting: false }) });
   });
 

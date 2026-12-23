@@ -64,6 +64,55 @@ test('only the owner creates channels', async (t) => {
   assert.equal((await bo(path, { name: 'mine' })).status, 403);
 });
 
+test('resetting the invite link stops the old one, and only the owner can', async (t) => {
+  const person = await start(t);
+  const ada = await person('ada');
+  const bo = await person('bo');
+  await ada('/servers', { name: 'Club' });
+  const [server] = (await ada('/servers')).body.servers;
+  await bo('/servers/join', { code: server.inviteCode });
+
+  const path = `/servers/${server.id}/reset-invite`;
+  assert.equal((await bo(path, {})).status, 403);
+  const reset = await ada(path, {});
+  assert.equal(reset.status, 200);
+  assert.notEqual(reset.body.inviteCode, server.inviteCode);
+
+  const cy = await person('cy');
+  assert.equal((await cy('/servers/join', { code: server.inviteCode })).status, 404);
+  assert.equal((await cy('/servers/join', { code: reset.body.inviteCode })).status, 200);
+  assert.equal((await bo('/servers')).body.servers.length, 1);
+});
+
+test('leaving a server ends access and open event streams there only', async (t) => {
+  const person = await start(t);
+  const ada = await person('ada');
+  const bo = await person('bo');
+  const { channelId } = (await ada('/servers', { name: 'Club' })).body;
+  const [server] = (await ada('/servers')).body.servers;
+  await bo('/servers/join', { code: server.inviteCode });
+  const own = (await bo('/servers', { name: 'Own' })).body;
+  const left = (await bo.events(channelId)).body.getReader();
+  const kept = (await bo.events(own.channelId)).body.pipeThrough(new TextDecoderStream()).getReader();
+  const adas = (await ada.events(channelId)).body.pipeThrough(new TextDecoderStream()).getReader();
+
+  const path = `/servers/${server.id}/leave`;
+  assert.equal((await ada(path, {})).status, 403);
+  assert.equal((await bo(path, {})).status, 200);
+  while (!(await left.read()).done); // Ends only if the server closed it.
+
+  for (const [who, id, reader] of [[bo, own.channelId, kept], [ada, channelId, adas]]) {
+    await who(`/channels/${id}/messages`, { body: 'Still here' });
+    let received = '';
+    while (!received.includes('Still here')) received += (await reader.read()).value;
+  }
+  assert.deepEqual((await bo('/servers')).body.servers.map(({ name }) => name), ['Own']);
+  assert.equal((await bo.events(channelId)).status, 404);
+  assert.equal((await bo(`/channels/${channelId}/messages`, { body: 'Hi' })).status, 403);
+  assert.equal((await bo(path, {})).status, 404);
+  assert.equal((await bo('/servers/join', { code: server.inviteCode })).status, 200);
+});
+
 test('history loads in pages, and empty or long messages are refused', async (t) => {
   const person = await start(t);
   const ada = await person('ada');

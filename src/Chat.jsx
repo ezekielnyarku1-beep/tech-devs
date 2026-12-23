@@ -3,6 +3,8 @@ import { api } from './api.js';
 import Conversation from './Conversation.jsx';
 import GoLiveForm from './GoLiveForm.jsx';
 import LiveList from './LiveList.jsx';
+import MembersPanel from './MembersPanel.jsx';
+import Modal from './Modal.jsx';
 import NameForm from './NameForm.jsx';
 import Table from './Table.jsx';
 
@@ -13,11 +15,19 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
   const [servers, setServers] = useState(undefined);
   const [failure, setFailure] = useState('');
   const [creating, setCreating] = useState(null); // 'server', 'channel' or 'stream'
-  const [stage, setStage] = useState(null); // { stream, access, source? } while hosting or watching
+  const [stage, setStage] = useState(null); // { stream, access, source?, serverId } while hosting or watching
+  const [userId, setUserId] = useState(null);
+  const [showMembers, setShowMembers] = useState(false);
   const [copied, setCopied] = useState('');
   const dialog = useRef(null);
 
-  const load = async () => setServers((await api('/servers')).servers);
+  const load = async () => {
+    const data = await api('/servers');
+    setUserId(data.userId);
+    setServers(data.servers);
+    // Kicked or banned while hosting or watching there.
+    setStage((current) => (current && !data.servers.some(({ id }) => id === current.serverId) ? null : current));
+  };
 
   useEffect(() => {
     load().catch((problem) => setFailure(problem.error));
@@ -92,6 +102,31 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
     }
   }
 
+  async function resetInvite() {
+    if (!window.confirm(`Reset the invite link for ${server.name}? The old link will stop working.`)) return;
+    setFailure('');
+    try {
+      await api(`/servers/${server.id}/reset-invite`, {});
+      setCopied('');
+      await load();
+    } catch (problem) {
+      setFailure(problem.error);
+    }
+  }
+
+  async function leave() {
+    if (!window.confirm(`Leave ${server.name}? You’ll need an invite link to come back.`)) return;
+    setFailure('');
+    try {
+      await api(`/servers/${server.id}/leave`, {});
+      setStage((current) => (current?.serverId === server.id ? null : current));
+      await load();
+    } catch (problem) {
+      setFailure(problem.error);
+    }
+  }
+
+  const openStage = (live) => setStage({ ...live, serverId: server.id });
   const hosting = stage?.stream.isHost;
 
   return (
@@ -107,8 +142,9 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
       <div className="sidebar">
         <h2>{server.name}</h2>
         <button onClick={copyInvite}>{copied === server.id ? 'Link copied' : 'Copy invite link'}</button>
+        {server.isOwner && <button className="quiet" onClick={resetInvite}>Reset invite link</button>}
         {!hosting && (
-          <LiveList key={server.id} server={server} activeId={stage?.stream.id} onWatch={setStage} onGoLive={() => setCreating('stream')} />
+          <LiveList key={server.id} server={server} activeId={stage?.stream.id} onWatch={openStage} onGoLive={() => setCreating('stream')} />
         )}
         <nav aria-label="Channels">
           {server.channels.map(({ id, name }) => (
@@ -116,6 +152,8 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
           ))}
         </nav>
         {server.isOwner && <button className="quiet" onClick={() => setCreating('channel')}>Add channel</button>}
+        <button className="quiet" onClick={() => setShowMembers(true)}>{server.canModerate ? 'Members and reports' : 'Members'}</button>
+        {!server.isOwner && <button className="quiet" onClick={leave}>Leave server</button>}
         <div className="account">
           {alert}
           <p>{user.name}</p>
@@ -124,17 +162,22 @@ export default function Chat({ user, hash, invite, onInviteDone, error, onSignOu
       </div>
       {stage && (
         <Suspense fallback={<p className="stage" role="status">Loading video…</p>}>
-          <Stage key={stage.stream.id} {...stage} onClose={() => setStage(null)} />
+          <Stage key={stage.stream.id} {...stage} canModerate={servers.find(({ id }) => id === stage.serverId)?.canModerate} onClose={() => setStage(null)} />
         </Suspense>
       )}
-      <Conversation key={channel.id} channel={channel} />
+      <Conversation key={channel.id} channel={channel} userId={userId} canModerate={server.canModerate} onAccessChange={() => load().catch(() => {})} />
+      {showMembers && (
+        <Modal label="Members" onClose={() => setShowMembers(false)}>
+          <MembersPanel key={`${server.id} ${server.canModerate}`} server={server} userId={userId} onClose={() => setShowMembers(false)} />
+        </Modal>
+      )}
       {creating && (
         <dialog ref={dialog} onClose={() => setCreating(null)} aria-label={creating === 'stream' ? 'Go live' : `Create a ${creating}`}>
           {creating === 'stream' ? (
             <GoLiveForm
               server={server}
               onLive={(live) => {
-                setStage(live);
+                openStage(live);
                 setCreating(null);
               }}
               onCancel={() => setCreating(null)}

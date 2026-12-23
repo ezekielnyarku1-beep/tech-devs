@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
+import ReportButton from './ReportButton.jsx';
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -7,7 +8,7 @@ const append = (messages, message) =>
   messages.some(({ id }) => id === message.id) ? messages : [...messages, message];
 
 // One channel. Render with key={channel.id} so each channel starts fresh.
-export default function Conversation({ channel }) {
+export default function Conversation({ channel, userId, canModerate, onAccessChange }) {
   const [messages, setMessages] = useState([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [status, setStatus] = useState('Loading messages…');
@@ -20,17 +21,26 @@ export default function Conversation({ channel }) {
     let source;
     let retry;
     let stopped = false;
+    const deleted = new Set(); // Also hides a message deleted while history was loading.
 
     function connect() {
       source = new EventSource(`/api${path}/events`);
       source.onmessage = ({ data }) => setMessages((current) => append(current, JSON.parse(data)));
+      source.addEventListener('deleted', ({ data }) => {
+        deleted.add(Number(data));
+        setMessages((current) => current.filter(({ id }) => id !== Number(data)));
+      });
+      source.addEventListener('access', onAccessChange);
       // Load history only once listening, so nothing sent in between is missed.
       source.onopen = async () => {
         try {
           const page = await api(`${path}/messages`);
           if (stopped) return;
           const last = page.messages.at(-1)?.id ?? 0;
-          setMessages((current) => [...page.messages, ...current.filter(({ id }) => id > last)]);
+          setMessages((current) => [
+            ...page.messages.filter(({ id }) => !deleted.has(id)),
+            ...current.filter(({ id }) => id > last),
+          ]);
           setHasOlder(page.hasOlder);
           setStatus('');
         } catch (failure) {
@@ -40,7 +50,10 @@ export default function Conversation({ channel }) {
       source.onerror = () => {
         setStatus('Connection lost. Reconnecting…');
         // The browser retries dropped connections itself, but gives up on error responses.
-        if (source.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000);
+        if (source.readyState === EventSource.CLOSED) {
+          retry = setTimeout(connect, 5000);
+          onAccessChange(); // The refusal may mean they were removed.
+        }
       };
     }
 
@@ -55,9 +68,20 @@ export default function Conversation({ channel }) {
   async function loadOlder() {
     setError('');
     try {
-      const page = await api(`${path}/messages?before=${messages[0].id}`);
-      setMessages((current) => [...page.messages.filter(({ id }) => id < current[0].id), ...current]);
+      const page = await api(`${path}/messages${messages.length ? `?before=${messages[0].id}` : ''}`);
+      setMessages((current) => [...page.messages.filter(({ id }) => !current.length || id < current[0].id), ...current]);
       setHasOlder(page.hasOlder);
+    } catch (failure) {
+      setError(failure.error);
+    }
+  }
+
+  async function remove(message) {
+    if (!window.confirm('Delete this message?')) return;
+    setError('');
+    try {
+      await api(`/messages/${message.id}/delete`, {});
+      setMessages((current) => current.filter(({ id }) => id !== message.id));
     } catch (failure) {
       setError(failure.error);
     }
@@ -98,6 +122,12 @@ export default function Conversation({ channel }) {
                 <strong>{message.author}</strong>{' '}
                 <time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time>
                 <p>{message.body}</p>
+                <div className="actions">
+                  {(canModerate || message.authorId === userId) && (
+                    <button className="quiet" onClick={() => remove(message)}>Delete</button>
+                  )}
+                  {message.authorId !== userId && <ReportButton path={`/messages/${message.id}/report`} what="message" />}
+                </div>
               </li>
             ))}
           </ol>

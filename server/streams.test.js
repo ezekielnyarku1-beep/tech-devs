@@ -30,6 +30,16 @@ async function setUp(t) {
 
 const grants = ({ token }) => new TokenVerifier(apiKey, apiSecret).verify(token);
 
+test('leaving a server ends the stream you host there', async (t) => {
+  const { person, ada, server, path, closed } = await setUp(t);
+  const bo = await person('bo');
+  await bo('/servers/join', { code: server.inviteCode });
+  const { stream } = (await bo(path, { title: 'Hi' })).body;
+  assert.equal((await bo(`/servers/${server.id}/leave`, {})).status, 200);
+  assert.ok(closed.includes(stream.id));
+  assert.deepEqual((await ada(path)).body.streams, []);
+});
+
 test('host goes live, a member watches, the host ends it', async (t) => {
   const { person, ada, server, path, closed } = await setUp(t);
   const bo = await person('bo');

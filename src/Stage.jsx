@@ -11,9 +11,10 @@ import {
 } from '@livekit/components-react';
 import { ConnectionState, Track } from 'livekit-client';
 import { api } from './api.js';
+import ReportButton from './ReportButton.jsx';
 
 // The live video, for its host or a viewer. Render with key={stream.id}.
-export default function Stage({ stream, access, source, onClose }) {
+export default function Stage({ stream, access, source, canModerate, onClose }) {
   const [disconnected, setDisconnected] = useState(false);
   const [error, setError] = useState('');
   const { isHost } = stream;
@@ -22,6 +23,16 @@ export default function Stage({ stream, access, source, onClose }) {
     // Leaving the room ends the video even if this request fails.
     if (isHost) await api(`/streams/${stream.id}/end`, {}).catch(() => {});
     onClose();
+  }
+
+  async function endForEveryone() {
+    if (!window.confirm(`End ${stream.host}’s stream for everyone?`)) return;
+    try {
+      await api(`/streams/${stream.id}/end`, {});
+      onClose();
+    } catch (failure) {
+      setError(failure.error);
+    }
   }
 
   const deviceError = () =>
@@ -60,6 +71,8 @@ export default function Stage({ stream, access, source, onClose }) {
           <>
             <RoomAudioRenderer />
             <StartAudio label="Turn on sound" />
+            <ReportButton path={`/streams/${stream.id}/report`} what="stream" />
+            {canModerate && <button className="quiet" onClick={endForEveryone}>End for everyone</button>}
           </>
         )}
         <button onClick={close}>{isHost ? 'End stream' : 'Stop watching'}</button>

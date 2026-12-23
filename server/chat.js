@@ -2,36 +2,37 @@ import express from 'express';
 import { limitWrites, sendDbError, text } from './http.js';
 
 const PAGE = 50;
-const MESSAGE = 'id, channel_id, body, created_at, author:profiles(name)';
+const MESSAGE = 'id, channel_id, body, created_at, author_id, author:profiles!messages_author_id_fkey(name)';
 
 const publicMessage = (row) => ({
   id: row.id,
   body: row.body,
   createdAt: row.created_at,
+  authorId: row.author_id,
   author: row.author?.name ?? 'Former member',
 });
 
-// Mount after requireUser.
-export function createChatRouter() {
+// Mount after requireUser. `video` is undefined when LiveKit isn't configured.
+export function createChatRouter(events, video) {
   const router = express.Router();
   const limit = limitWrites();
-
-  // Open event streams by channel id. Held in this process, so run a single API instance.
-  const streams = new Map();
 
   router.get('/servers', async (req, res) => {
     const { data, error } = await req.supabase
       .from('servers')
-      .select('id, name, owner_id, invite_code, channels(id, name)')
+      .select('id, name, owner_id, invite_code, channels(id, name), members(is_moderator)')
+      .eq('members.user_id', req.userId)
       .order('created_at')
       .order('created_at', { referencedTable: 'channels' });
     if (error) return sendDbError(res, error);
     res.json({
+      userId: req.userId,
       servers: data.map((server) => ({
         id: server.id,
         name: server.name,
         inviteCode: server.invite_code,
         isOwner: server.owner_id === req.userId,
+        canModerate: server.owner_id === req.userId || server.members.some((member) => member.is_moderator),
         channels: server.channels,
       })),
     });
@@ -52,6 +53,26 @@ export function createChatRouter() {
     if (error) return sendDbError(res, error);
     if (!data) return res.status(404).json({ error: 'That invite link doesn’t work. Ask for a new one.' });
     res.json({ channelId: data });
+  });
+
+  router.post('/servers/:id/leave', limit, async (req, res) => {
+    const { data: endedStreams, error } = await req.supabase.rpc('leave_server', { target: req.params.id });
+    if (error) return sendDbError(res, error);
+    if (!endedStreams) return res.status(404).json({ error: 'Not found.' });
+    events.removeMember(req.params.id, req.userId);
+    // The streams are already unlisted, so a LiveKit failure doesn't undo leaving.
+    await Promise.all(
+      endedStreams.map((id) => video?.close(id).catch((failure) => console.error('LiveKit error:', failure))),
+    );
+    res.json({ left: true });
+  });
+
+  router.post('/servers/:id/reset-invite', limit, async (req, res) => {
+    const { data: inviteCode, error } = await req.supabase.rpc('reset_invite', { target: req.params.id });
+    if (error) return sendDbError(res, error);
+    if (!inviteCode) return res.status(403).json({ error: 'You don’t have permission to do that.' });
+    events.accessChanged({ serverId: req.params.id });
+    res.json({ inviteCode });
   });
 
   router.post('/servers/:id/channels', limit, async (req, res) => {
@@ -96,33 +117,22 @@ export function createChatRouter() {
       .single();
     if (error) return sendDbError(res, error);
     const message = publicMessage(data);
-    for (const stream of streams.get(data.channel_id) ?? []) {
-      stream.write(`data: ${JSON.stringify(message)}\n\n`);
-    }
+    events.message(data.channel_id, message);
     res.status(201).json({ message });
   });
 
-  // Server-sent events: each new message in the channel.
+  // Server-sent events: new and deleted messages in the channel, and changes to what the reader can access.
   router.get('/channels/:id/events', async (req, res) => {
-    const { data: channel, error } = await req.supabase
-      .from('channels')
-      .select('id')
-      .eq('id', req.params.id)
-      .maybeSingle();
-    if (error) return sendDbError(res, error);
-    if (!channel) return res.status(404).json({ error: 'Not found.' });
+    let access;
+    let removals;
+    do {
+      removals = events.removals;
+      access = await req.supabase.from('channels').select('id, server_id').eq('id', req.params.id).maybeSingle();
+    } while (removals !== events.removals);
+    if (access.error) return sendDbError(res, access.error);
+    if (!access.data) return res.status(404).json({ error: 'Not found.' });
     if (res.destroyed) return;
-
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
-    res.write(': connected\n\n');
-    const listeners = streams.get(channel.id) ?? new Set();
-    streams.set(channel.id, listeners.add(res));
-    const heartbeat = setInterval(() => res.write(': ping\n\n'), 25_000);
-    res.on('close', () => {
-      clearInterval(heartbeat);
-      listeners.delete(res);
-      if (!listeners.size && streams.get(channel.id) === listeners) streams.delete(channel.id);
-    });
+    events.open(res, { userId: req.userId, serverId: access.data.server_id, channelId: access.data.id });
   });
 
   return router;
